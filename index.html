@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Shoes Checklist Routine</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-900 text-white min-h-screen flex flex-col justify-between p-6 select-none font-sans">
+
+  <!-- Header -->
+  <header class="text-center mt-8">
+    <h1 class="text-3xl font-extrabold tracking-tight">Shoes Routine</h1>
+    <p class="text-slate-400 text-sm mt-1">Active Window: 2:00 PM – 6:00 AM</p>
+  </header>
+
+  <!-- Status Card -->
+  <main class="flex flex-col items-center justify-center my-auto">
+    <div id="status-card" class="bg-slate-800 border border-slate-700 rounded-3xl p-8 w-full max-w-sm text-center shadow-2xl transition-all">
+      <div id="status-icon" class="flex justify-center mb-4 text-amber-400">
+        <i data-lucide="bell-ring" class="w-16 h-16 animate-bounce"></i>
+      </div>
+      <h2 id="status-title" class="text-2xl font-bold mb-2">Action Required</h2>
+      <p id="status-desc" class="text-slate-300 text-sm leading-relaxed">
+        Put on your shoes and check off the routine to disable the active alarm.
+      </p>
+    </div>
+  </main>
+
+  <!-- Activity Log -->
+  <section id="history" class="w-full max-w-sm mx-auto mt-6">
+    <div class="bg-slate-800 border border-slate-700 rounded-3xl p-6 shadow-2xl">
+      <div class="flex items-center justify-between gap-4 mb-4">
+        <div>
+          <h3 class="text-lg font-semibold">Activity Log</h3>
+          <p class="text-slate-400 text-sm leading-relaxed">Track check and uncheck events for your shoes routine.</p>
+        </div>
+        <button id="clear-history-btn" class="text-slate-300 hover:text-white text-sm font-semibold">Clear</button>
+      </div>
+      <div id="history-list" class="space-y-3 text-left text-slate-200 text-sm max-h-60 overflow-y-auto">
+        <p class="text-slate-400">No recent events yet.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Floating Action Button (FAB) -->
+  <div class="fixed bottom-8 right-6 z-50">
+    <button id="fab-btn" onclick="toggleTask()" class="flex items-center gap-3 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold px-6 py-4 rounded-full shadow-lg transition-all border border-blue-400/30">
+      <i id="fab-icon" data-lucide="footprints" class="w-6 h-6"></i>
+      <span id="fab-text" class="text-base">Wear Shoes</span>
+    </button>
+  </div>
+
+  <!-- Audio Element for Continuous Alarm Beep -->
+  <audio id="alarm-sound" loop preload="auto">
+    <source src="https://actions.google.com/sounds/v1/alarms/alarm_clock.ogg" type="audio/ogg">
+  </audio>
+
+  <script>
+    const EXPIRATION_DATE = new Date("2028-09-30T23:59:59");
+
+    function getTodayKey() {
+      const today = new Date();
+      return today.toISOString().split('T')[0]; // YYYY-MM-DD
+    }
+
+    function isWithinAlarmWindow() {
+      const now = new Date();
+      if (now > EXPIRATION_DATE) return false;
+
+      const currentHour = now.getHours();
+      // Active between 2:00 PM (14) and 6:00 AM (0-5)
+      return currentHour >= 14 || currentHour < 6;
+    }
+
+    function getCompletedDates() {
+      return JSON.parse(localStorage.getItem("shoes_completed_dates") || "[]");
+    }
+
+    function getLogHistory() {
+      return JSON.parse(localStorage.getItem("shoes_log_history") || "[]");
+    }
+
+    function saveLogHistory(history) {
+      localStorage.setItem("shoes_log_history", JSON.stringify(history));
+    }
+
+    function formatLogTimestamp(isoString) {
+      return new Date(isoString).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    }
+
+    function renderHistory() {
+      const historyList = document.getElementById("history-list");
+      const logs = getLogHistory();
+
+      if (!historyList) return;
+
+      if (logs.length === 0) {
+        historyList.innerHTML = '<p class="text-slate-400">No recent events yet.</p>';
+        return;
+      }
+
+      historyList.innerHTML = logs.map(entry => {
+        const icon = entry.type === "checked" ? "check-circle-2" : "x-circle";
+        return `
+          <div class="rounded-2xl border border-slate-700 bg-slate-950/40 p-3">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <i data-lucide="${icon}" class="w-4 h-4 text-slate-300"></i>
+                <span class="font-medium text-slate-100">${entry.label}</span>
+              </div>
+              <span class="text-slate-500 text-xs">${formatLogTimestamp(entry.timestamp)}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      lucide.createIcons();
+    }
+
+    function addHistoryEntry(type) {
+      const label = type === "checked"
+        ? "Checked off shoes routine"
+        : "Unchecked routine — missing wearing shoes";
+      const history = getLogHistory();
+      history.unshift({ type, label, timestamp: new Date().toISOString() });
+      saveLogHistory(history.slice(0, 30));
+      renderHistory();
+    }
+
+    function clearHistory() {
+      saveLogHistory([]);
+      renderHistory();
+    }
+
+    function isCompletedToday() {
+      const completedList = getCompletedDates();
+      return completedList.includes(getTodayKey());
+    }
+
+    function updateUI() {
+      const completed = isCompletedToday();
+      const expired = new Date() > EXPIRATION_DATE;
+      const inWindow = isWithinAlarmWindow();
+
+      const card = document.getElementById("status-card");
+      const iconContainer = document.getElementById("status-icon");
+      const title = document.getElementById("status-title");
+      const desc = document.getElementById("status-desc");
+      const fabBtn = document.getElementById("fab-btn");
+      const fabText = document.getElementById("fab-text");
+      const alarmAudio = document.getElementById("alarm-sound");
+
+      if (expired) {
+        title.innerText = "Program Ended";
+        desc.innerText = "The daily checklist program completed on Sept 30, 2028.";
+        iconContainer.innerHTML = `<i data-lucide="calendar-check" class="w-16 h-16 text-slate-500"></i>`;
+        fabBtn.classList.add("hidden");
+        alarmAudio.pause();
+      } else if (completed) {
+        title.innerText = "Completed Today!";
+        desc.innerText = "Great job! Your shoes checklist is done and alarms are disabled for today.";
+        iconContainer.innerHTML = `<i data-lucide="check-circle-2" class="w-16 h-16 text-emerald-400"></i>`;
+        card.className = "bg-emerald-950/40 border border-emerald-800/50 rounded-3xl p-8 w-full max-w-sm text-center shadow-2xl transition-all";
+        
+        fabBtn.className = "flex items-center gap-3 bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold px-6 py-4 rounded-full shadow-lg transition-all";
+        fabText.innerText = "Done Today";
+        document.getElementById("fab-icon").setAttribute("data-lucide", "check");
+
+        // Stop Alarm
+        alarmAudio.pause();
+        alarmAudio.currentTime = 0;
+      } else {
+        title.innerText = inWindow ? "ALARM ACTIVE" : "Pending Check";
+        desc.innerText = inWindow 
+          ? "You are within the 2 PM – 6 AM window! Wear your shoes and tap the button to stop the alarm." 
+          : "Window opens at 2:00 PM. Check off your routine once done.";
+        
+        iconContainer.innerHTML = inWindow 
+          ? `<i data-lucide="bell-ring" class="w-16 h-16 text-amber-400 animate-bounce"></i>`
+          : `<i data-lucide="clock" class="w-16 h-16 text-blue-400"></i>`;
+          
+        card.className = inWindow 
+          ? "bg-amber-950/40 border border-amber-800/50 rounded-3xl p-8 w-full max-w-sm text-center shadow-2xl transition-all"
+          : "bg-slate-800 border border-slate-700 rounded-3xl p-8 w-full max-w-sm text-center shadow-2xl transition-all";
+
+        fabBtn.className = "flex items-center gap-3 bg-blue-600 hover:bg-blue-500 text-white font-bold px-6 py-4 rounded-full shadow-lg transition-all border border-blue-400/30";
+        fabText.innerText = "Wear Shoes";
+        document.getElementById("fab-icon").setAttribute("data-lucide", "footprints");
+
+        // Play alarm audio if within 2PM-6AM window and not checked off
+        if (inWindow) {
+          alarmAudio.play().catch(() => {
+            // Autoplay blocked until user interacts with page
+          });
+        } else {
+          alarmAudio.pause();
+        }
+      }
+
+      lucide.createIcons();
+    }
+
+    function toggleTask() {
+      if (new Date() > EXPIRATION_DATE) return;
+
+      let list = getCompletedDates();
+      const today = getTodayKey();
+      let actionType = "checked";
+
+      if (list.includes(today)) {
+        list = list.filter(d => d !== today);
+        actionType = "unchecked";
+      } else {
+        list.push(today);
+      }
+
+      localStorage.setItem("shoes_completed_dates", JSON.stringify(list));
+      addHistoryEntry(actionType);
+      updateUI();
+    }
+
+    // Initialize on page load and refresh periodically
+    window.addEventListener("DOMContentLoaded", () => {
+      document.getElementById("clear-history-btn").addEventListener("click", clearHistory);
+      renderHistory();
+      updateUI();
+      setInterval(updateUI, 30000); // Re-check window every 30 seconds
+    });
+  </script>
+</body>
+</html>
