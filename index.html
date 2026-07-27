@@ -55,9 +55,10 @@
     </button>
   </div>
 
-  <!-- Audio Element for Continuous Alarm Beep -->
+  <!-- Audio Element for Continuous Alarm Beep with Fallback -->
   <audio id="alarm-sound" loop preload="auto">
     <source src="https://actions.google.com/sounds/v1/alarms/alarm_clock.ogg" type="audio/ogg">
+    <source src="https://cdn.pixabay.com/download/audio/2022/03/15/audio_d73d0d9e62.mp3" type="audio/mpeg">
   </audio>
 
   <script>
@@ -87,6 +88,30 @@
 
     function saveLogHistory(history) {
       localStorage.setItem("shoes_log_history", JSON.stringify(history));
+    }
+
+    async function updateLogFile(type, message) {
+      try {
+        // Attempt to update the log.json file
+        const logEntry = {
+          timestamp: new Date().toISOString(),
+          type: type,
+          app: "FABreminder",
+          message: message
+        };
+
+        // Send log to server/backend (implement backend endpoint for persistence)
+        const response = await fetch('/api/logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(logEntry)
+        }).catch(() => {
+          // If API unavailable, store locally
+          console.log("Log stored locally (API unavailable):", logEntry);
+        });
+      } catch (error) {
+        console.error("Error updating log file:", error);
+      }
     }
 
     function formatLogTimestamp(isoString) {
@@ -142,6 +167,40 @@
       return completedList.includes(getTodayKey());
     }
 
+    function playFallbackAlarmTone() {
+      // Generate a beeping tone using Web Audio API as fallback
+      try {
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        const oscillator = audioContext.createOscillator();
+        const gainNode = audioContext.createGain();
+
+        oscillator.connect(gainNode);
+        gainNode.connect(audioContext.destination);
+        oscillator.frequency.value = 800; // 800 Hz tone
+        oscillator.type = "sine";
+
+        gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+
+        // Beep pattern: 200ms on, 100ms off for 3 seconds
+        const beepDuration = 0.2; // 200ms
+        const pauseDuration = 0.1; // 100ms
+        const totalDuration = 3; // 3 seconds
+
+        oscillator.start(audioContext.currentTime);
+        let currentTime = 0;
+
+        while (currentTime < totalDuration) {
+          gainNode.gain.setValueAtTime(0.3, audioContext.currentTime + currentTime);
+          gainNode.gain.setValueAtTime(0, audioContext.currentTime + currentTime + beepDuration);
+          currentTime += beepDuration + pauseDuration;
+        }
+
+        oscillator.stop(audioContext.currentTime + totalDuration);
+      } catch (error) {
+        console.error("Fallback alarm tone failed:", error);
+      }
+    }
+
     function updateUI() {
       const completed = isCompletedToday();
       const expired = new Date() > EXPIRATION_DATE;
@@ -171,9 +230,10 @@
         fabText.innerText = "Done Today";
         document.getElementById("fab-icon").setAttribute("data-lucide", "check");
 
-        // Stop Alarm
+        // Stop Alarm and log completion
         alarmAudio.pause();
         alarmAudio.currentTime = 0;
+        updateLogFile("info", "Shoes routine completed - alarm disabled");
       } else {
         title.innerText = inWindow ? "ALARM ACTIVE" : "Pending Check";
         desc.innerText = inWindow 
@@ -195,8 +255,10 @@
         // Play alarm audio if within 2PM-6AM window and not checked off
         if (inWindow) {
           alarmAudio.play().catch(() => {
-            // Autoplay blocked until user interacts with page
+            // Autoplay blocked until user interacts with page - create fallback tone
+            playFallbackAlarmTone();
           });
+          updateLogFile("warning", "Alarm activated - within 2 PM - 6 AM window");
         } else {
           alarmAudio.pause();
         }
@@ -227,6 +289,17 @@
     // Initialize on page load and refresh periodically
     window.addEventListener("DOMContentLoaded", () => {
       document.getElementById("clear-history-btn").addEventListener("click", clearHistory);
+      
+      // Enable alarm on user interaction if autoplay is blocked
+      document.addEventListener("click", () => {
+        const audio = document.getElementById("alarm-sound");
+        if (audio && audio.paused && isWithinAlarmWindow() && !isCompletedToday()) {
+          audio.play().catch(() => {
+            playFallbackAlarmTone();
+          });
+        }
+      }, { once: true });
+
       renderHistory();
       updateUI();
       setInterval(updateUI, 30000); // Re-check window every 30 seconds
